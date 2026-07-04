@@ -1,4 +1,130 @@
-# ThreatDex Improvement Plan
+# ThreatDex — Plan
+
+ThreatDex aggregates threat-actor intelligence (MITRE ATT&CK, ETDA, OTX) into
+interactive trading cards. Live at `threatdex.netlify.app` with ~673 actors. Phases
+0-5 and the post-deploy O1-O4 fixes are **done** (archived below); nothing is broken.
+This plan is the forward build.
+
+The stale `feature/issue-improvement-plan` branch has been **deleted** — `main`
+already carries equivalent work (migrations `003_freshness_split`, `004_image_metadata`,
+`006_dedup_indexes`), so there was nothing to salvage.
+
+## Executing this with Fable
+
+- **Effort** `high`/`xhigh`; full spec up front per item.
+- ⚠️ **Refusal caveat.** Threat-intel themed, so enable server-side fallbacks
+  (`betas: ["server-side-fallback-2026-06-01"]`, `fallbacks: [{ model: "claude-opus-4-8" }]`)
+  for any Fable API calls so a false-positive doesn't halt work. Risk is **lower than
+  QRCheck** — this is a defensive actor encyclopedia, not live threat analysis.
+- **Fable under-reaches for subagents by default** — the two connectors in T1 are
+  independent; build and test them in parallel.
+- **Conventions (from `CLAUDE.md`):** workers live in `workers/` and run via `tsx`;
+  every worker must normalize to the `ThreatActor` Zod schema in `app/schema/index.ts`;
+  reuse `workers/shared/` (admin Supabase client, models, `dedup.ts`, `rarity.ts`);
+  optional sources must feature-flag gracefully (log a warning and skip if the key is
+  missing — never crash); each worker needs a Vitest test that mocks the upstream fetch
+  and asserts schema conformance. Migrations go in `supabase/migrations/` (next is
+  `009_`). Commit **directly to `main`** (repo convention — no feature branches).
+- **Verify before each commit:** `pnpm lint && pnpm test`.
+- **Commit** with `/cp` from inside `threatdex/`.
+
+## Priority order
+
+1. **T0 — YAGNI audit & cleanup** (do first — clean the ground before building on it).
+2. **T1 — MISP + OpenCTI source connectors** (real functionality, product core).
+3. **T2 — Data-quality hardening** (root-cause the recurring OTX pollution).
+4. **T3 — Image-gen reliability consolidation** (optional, lower priority).
+
+## T0 — YAGNI audit & cleanup (do first)
+
+Before building new connectors, trace the codebase for speculative, dead, or
+inconsistent machinery and remove it — same discipline QRCheck got. Do the audit,
+then implement the cleanup in reviewable commits. Concrete starting leads (not the
+full list — complete the audit):
+
+- **Worker-pipeline inconsistency.** `workers:all` runs `{mitre, etda, otx, curated}`,
+  but the nightly `.github/workflows/sync.yml` cron runs only `{etda, mitre, otx}` (no
+  `curated`), and `workers:image` is in neither. Decide the intended pipeline and make
+  `workers:all` and the cron consistent, or document why they differ. **Settle this
+  before T1**, which will add `misp`/`opencti` to both.
+- **One-off / utility workers.** Audit each non-sync worker for whether it's a kept
+  tool, a module, or dead: `cleanup-otx-pollution.ts` (T2 folds its logic into
+  ingestion — retire or reduce to a safety net), `backup.ts`, `diagnose.ts`, and
+  `image-prompts.ts` (likely imported by `image-gen.ts` — confirm before touching).
+  Keep genuine utilities; remove dead ones.
+- **Dead / duplicate components.** Verify no unused or duplicate card components remain
+  (a duplicate `ActorCard` was removed once already — confirm the tree is clean).
+- **Unused dependencies.** Trace every `package.json` dependency to an actual import and
+  remove the dead ones (QRCheck's audit found several); note install-tree / bundle
+  impact.
+- **Already clean — no action:** `workers/image-providers/` (Stable Horde fully removed;
+  only `huggingface` / `openai` / `index` remain).
+
+- **Guardrails:** removals must not change behavior — `pnpm lint && pnpm test` green
+  after each cleanup commit; never remove anything git history or a real import shows is
+  used; everything is recoverable from history if a removal proves wrong.
+- **Done when:** dead workers/components/deps are removed, the worker pipeline
+  (`workers:all` + cron) is consistent, tests still green, and the audit's kept-vs-removed
+  findings are captured so nothing is silently dropped.
+
+## T1 — MISP + OpenCTI source connectors
+
+`workers/` covers MITRE / ETDA / OTX / curated only. MISP (original #25) and OpenCTI
+(original #26) were in the plan but never built. More corroborated sources are the
+product's core value, and the env vars (`MISP_URL`/`MISP_API_KEY`,
+`OPENCTI_URL`/`OPENCTI_API_KEY`) are already in `.env.example`.
+
+- **Scope:** add `workers/misp-sync.ts` and `workers/opencti-sync.ts`, following the
+  existing sync-worker pattern (use `mitre-sync.ts` / `otx-sync.ts` as templates):
+  fetch from the configured instance → normalize to `ThreatActor` → run alias
+  dedup/merge through `workers/shared/dedup.ts` → upsert via the shared admin client.
+- **Attribution:** set `SourceAttribution.source` to `"misp"` / `"opencti"` (both are
+  already in the schema union).
+- **Wire-up:** add `pnpm` scripts (`workers:misp`, `workers:opencti`), include them in
+  `workers:all`, and add them to the nightly `.github/workflows/sync.yml` cron.
+- **Feature-flag:** warn + skip cleanly when the instance URL/key is absent.
+- **Tests:** a Vitest test per worker mocking the upstream API, asserting schema
+  conformance and graceful skip on missing config.
+- **Done when:** both workers ingest → normalize → dedup → upsert, are wired into
+  `workers:all` + the cron, degrade gracefully without keys, and pass schema tests.
+
+## T2 — Data-quality hardening
+
+OTX pollution has recurred repeatedly (multiple cleanup commits, a dedicated
+`workers/cleanup-otx-pollution.ts`, and a `006_dedup_indexes` migration). Stop patching
+reactively — root-cause it.
+
+- **Scope:** harden `workers/shared/dedup.ts` (alias dedup + actor merge) and the
+  origin/country parsing so low-quality OTX entries don't create duplicate or garbage
+  actors in the first place. Fold the one-off `cleanup-otx-pollution.ts` logic into the
+  ingestion path so pollution is *prevented*, not swept up afterward.
+- **Guardrails:** cover the dedup/merge changes with tests over real pollution examples
+  from the DB; do not regress the ~673-actor set; verify against live Supabase data
+  before and after.
+- **Done when:** re-running the OTX sync doesn't reintroduce pollution, dedup is
+  test-covered against known bad cases, and `cleanup-otx-pollution.ts` is retired or
+  reduced to a safety net.
+
+## T3 — Image-gen reliability (optional)
+
+Image generation has churned heavily (Hugging Face repair, Stable Horde removal, retry
+logic, transient-upload retries). Consolidate into a single reliable provider path with
+explicit fallback + bounded retries rather than layered fixes.
+
+- **Done when:** image-gen has one documented provider path with bounded retries,
+  transient failures are handled, and a run over N actors completes without manual
+  intervention. Lower priority than T1/T2.
+
+---
+
+# Archived — Improvement Plan (completed)
+
+> Phases 0-5 shipped and deployed (~673 actors live at `threatdex.netlify.app`);
+> post-deploy issues O1-O4 (500 on `/actors/:id`, information-poor card back, dead
+> duplicate card component, default-on invisible "verified" filter) were resolved
+> 2026-04-25, plus the Netlify Node-24 deploy fix. Preserved for reference.
+
+## ThreatDex Improvement Plan (archived)
 
 **Status:** Phases 0-5 complete and deployed. Post-deploy issues O1-O4 are
 now resolved in code as of 2026-04-25. Everything below the
