@@ -86,7 +86,22 @@ full list — complete the audit):
   (`workers:all` + cron) is consistent, tests still green, and the audit's kept-vs-removed
   findings are captured so nothing is silently dropped.
 
-## T1 — MISP + OpenCTI source connectors
+## ✅ T1 — MISP + OpenCTI source connectors — DONE
+
+> Shipped: `workers/misp-sync.ts` (galaxy_clusters/restSearch on the
+> threat-actor galaxy — synonyms→aliases, cfr metadata→country/sectors/
+> geographies, motive mapping) and `workers/opencti-sync.ts` (paginated
+> GraphQL intrusionSets — STIX sophistication/motivation vocab mapped to the
+> ThreatDex scale, resource_level=government as the state-sponsorship
+> signal). Both normalize→dedup/merge via `upsertActorPreservingMedia`,
+> attribute as `misp`/`opencti`, and skip cleanly without keys (verified:
+> exit 0 + warning). Wired into `workers:all`, workflow_dispatch options, and
+> the nightly cron gated on secret presence. `deriveSophistication`
+> deduplicated into `workers/shared/sophistication.ts` (was copy-pasted in
+> mitre + otx). 13 new Vitest tests assert Zod `ThreatActorSchema`
+> conformance and graceful skip; 49 total green.
+
+## T1 (original spec) — MISP + OpenCTI source connectors
 
 `workers/` covers MITRE / ETDA / OTX / curated only. MISP (original #25) and OpenCTI
 (original #26) were in the plan but never built. More corroborated sources are the

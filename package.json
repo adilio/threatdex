@@ -16,12 +16,14 @@
     "workers:mitre": "tsx workers/mitre-sync.ts",
     "workers:etda": "tsx workers/etda-sync.ts",
     "workers:otx": "tsx workers/otx-sync.ts",
+    "workers:misp": "tsx workers/misp-sync.ts",
+    "workers:opencti": "tsx workers/opencti-sync.ts",
     "workers:image": "tsx workers/image-gen.ts",
     "workers:backup": "tsx workers/backup.ts",
     "workers:cleanup-otx": "tsx workers/cleanup-otx-pollution.ts",
     "workers:diagnose": "tsx workers/diagnose.ts",
     "workers:curated": "tsx workers/curated-sync.ts",
-    "workers:all": "pnpm workers:mitre && pnpm workers:etda && pnpm workers:otx && pnpm workers:curated"
+    "workers:all": "pnpm workers:mitre && pnpm workers:etda && pnpm workers:otx && pnpm workers:misp && pnpm workers:opencti && pnpm workers:curated"
   },
   "dependencies": {
     "@huggingface/inference": "^4.13.15",

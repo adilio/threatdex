@@ -14,6 +14,7 @@
 import { logSyncStart, logSyncComplete, logSyncError } from "./shared/supabase.js"
 import { upsertActorPreservingMedia } from "./shared/upsert.js"
 import { computeThreatLevel, computeRarity } from "./shared/rarity.js"
+import { deriveSophistication } from "./shared/sophistication.js"
 import type { ThreatActorData, TTPUsage, Campaign, SourceAttribution } from "./shared/models.js"
 
 // ---------------------------------------------------------------------------
@@ -171,25 +172,6 @@ function inferCountryFromLabels(
     undefined,
     labels.includes("state-sponsored") || /nation-state|state.sponsored/i.test(description),
   ]
-}
-
-/**
- * Derive sophistication from observable signals.
- * MITRE intrusion-sets don't have an explicit sophistication field.
- */
-function deriveSophistication(params: {
-  ttpsCount: number
-  campaignsCount: number
-  toolsCount: number
-  isStateSponsored: boolean
-}): string {
-  const { ttpsCount, campaignsCount, toolsCount, isStateSponsored } = params
-  const score = ttpsCount + campaignsCount * 2 + toolsCount * 0.5 + (isStateSponsored ? 10 : 0)
-  if (score >= 30 && isStateSponsored) return "Nation-State Elite"
-  if (score >= 20) return "Very High"
-  if (score >= 10) return "High"
-  if (score >= 4) return "Medium"
-  return "Low"
 }
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,8 @@ on:
           - mitre
           - etda
           - otx
+          - misp
+          - opencti
           - all
 
 jobs:
@@ -22,6 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
+      MISP_URL: ${{ secrets.MISP_URL }}
+      MISP_API_KEY: ${{ secrets.MISP_API_KEY }}
+      OPENCTI_URL: ${{ secrets.OPENCTI_URL }}
+      OPENCTI_API_KEY: ${{ secrets.OPENCTI_API_KEY }}
     steps:
       - uses: actions/checkout@v5
 
@@ -52,6 +58,20 @@ jobs:
       - name: Sync OTX
         if: (inputs.source == 'otx' || inputs.source == 'all' || github.event_name == 'schedule') && env.OTX_API_KEY != ''
         run: pnpm workers:otx
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+
+      - name: Sync MISP
+        if: (inputs.source == 'misp' || inputs.source == 'all' || github.event_name == 'schedule') && env.MISP_URL != ''
+        run: pnpm workers:misp
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+
+      - name: Sync OpenCTI
+        if: (inputs.source == 'opencti' || inputs.source == 'all' || github.event_name == 'schedule') && env.OPENCTI_URL != ''
+        run: pnpm workers:opencti
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
