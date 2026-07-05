@@ -124,9 +124,22 @@ from community-contributed pulses.
 
 ### workers/image-gen.ts
 
-Given a `ThreatActor`, builds a prompt from the actor's attributes and calls
-OpenAI DALL-E. Stores the result in Supabase Storage and updates the `imageUrl`
-field on the actor record. Feature-flagged off if `OPENAI_API_KEY` is absent.
+Given a `ThreatActor`, builds a prompt from the actor's attributes and generates
+a hero image through **one documented provider path**:
+
+1. **Hugging Face** (`HF_API_KEY`, FLUX models) — primary.
+2. **OpenAI DALL-E** (`OPENAI_API_KEY`) — explicit fallback when configured.
+
+Each provider gets **bounded retries** (3 attempts, exponential backoff) on
+transient errors only (429/5xx/timeouts/network); non-transient errors and
+exhausted retries fall through to the next provider in the chain. Total work
+per actor is strictly bounded by providers × attempts. The Supabase Storage
+upload has its own transient-retry wrapper, and hash-addressed paths make
+re-uploads idempotent. An actor fails only when every configured provider
+fails; the batch continues either way — no manual intervention required.
+`--provider <name>` pins the chain to a single provider. Feature-flagged off
+when no provider key is present. The `image_provider` column records which
+provider actually produced each stored image.
 
 ---
 

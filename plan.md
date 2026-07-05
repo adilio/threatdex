@@ -163,7 +163,21 @@ reactively — root-cause it.
   test-covered against known bad cases, and `cleanup-otx-pollution.ts` is retired or
   reduced to a safety net.
 
-## T3 — Image-gen reliability (optional)
+## ✅ T3 — Image-gen reliability — DONE
+
+> Shipped: one documented provider path (docs/ARCHITECTURE.md) — Hugging Face
+> primary, OpenAI explicit fallback — with bounded retries per provider (3
+> attempts, exponential backoff, transient errors only) and fall-through on
+> exhaustion or non-transient failure; total work per actor bounded by
+> providers × attempts. Providers now propagate errors instead of swallowing
+> them (which had hidden both retry and fallback). `image_provider` records
+> the provider that actually produced each image; `--provider` pins the
+> chain. 6 fallback tests (success, transient retry, exhaustion fallback,
+> non-transient skip, all-fail bound, null-data). Verified live: a bounded
+> run generated 2/2 missing images end-to-end (generate → Storage → DB) with
+> zero manual intervention.
+
+## T3 (original spec) — Image-gen reliability (optional)
 
 Image generation has churned heavily (Hugging Face repair, Stable Horde removal, retry
 logic, transient-upload retries). Consolidate into a single reliable provider path with

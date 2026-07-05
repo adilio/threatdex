@@ -30,27 +30,23 @@ export function openAiProvider(options: OpenAIOptions = {}): ImageProvider {
   return {
     name: `openai-${model}`,
     async generate(prompt: string): Promise<Buffer | null> {
-      try {
-        const result = await client.images.generate({
-          model,
-          prompt,
-          n: 1,
-          size,
-          quality,
-          response_format: "b64_json",
-        })
+      // Errors propagate so the caller can retry transient failures and fall
+      // back to the next provider — swallowing them here hid both options.
+      const result = await client.images.generate({
+        model,
+        prompt,
+        n: 1,
+        size,
+        quality,
+        response_format: "b64_json",
+      })
 
-        const b64 = result.data?.[0]?.b64_json
-        if (!b64) {
-          console.error("OpenAI returned no image data")
-          return null
-        }
-
-        return Buffer.from(b64, "base64")
-      } catch (error) {
-        console.error("OpenAI image generation failed:", error)
+      const b64 = result.data?.[0]?.b64_json
+      if (!b64) {
         return null
       }
+
+      return Buffer.from(b64, "base64")
     },
   }
 }

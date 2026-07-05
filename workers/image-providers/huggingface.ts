@@ -28,25 +28,22 @@ export function huggingFaceProvider(options: HuggingFaceOptions = {}): ImageProv
   return {
     name: `huggingface-${model.split("/")[1]}`,
     async generate(prompt: string): Promise<Buffer | null> {
-      try {
-        const image = await client.textToImage(
-          {
-            model,
-            inputs: prompt,
-            provider: "auto",
+      // Errors propagate so the caller can retry transient failures and fall
+      // back to the next provider — swallowing them here hid both options.
+      const image = await client.textToImage(
+        {
+          model,
+          inputs: prompt,
+          provider: "auto",
           parameters: {
-              num_inference_steps: model.includes("schnell") ? 4 : 25,
-              guidance_scale: model.includes("schnell") ? 0 : 7.5,
-            },
+            num_inference_steps: model.includes("schnell") ? 4 : 25,
+            guidance_scale: model.includes("schnell") ? 0 : 7.5,
           },
-          { outputType: "blob" }
-        )
+        },
+        { outputType: "blob" }
+      )
 
-        return Buffer.from(await image.arrayBuffer())
-      } catch (error) {
-        console.error("Hugging Face image generation failed:", error)
-        return null
-      }
+      return Buffer.from(await image.arrayBuffer())
     },
   }
 }

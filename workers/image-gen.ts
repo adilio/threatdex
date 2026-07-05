@@ -20,7 +20,7 @@ import { parseArgs } from "node:util"
 import { createHash } from "node:crypto"
 import { getSupabase } from "./shared/supabase.js"
 import { withRetry, errorMessage } from "./shared/retry.js"
-import { selectProvider, getProviderByName, type ImageProvider } from "./image-providers/index.js"
+import { selectProviderChain, getProviderByName, generateWithFallback, type ImageProvider } from "./image-providers/index.js"
 import { buildImagePrompt } from "./image-prompts.js"
 
 // ---------------------------------------------------------------------------
@@ -144,7 +144,7 @@ function shouldSkip(actor: Record<string, unknown>, opts: CliOptions): boolean {
 
 async function processActor(
   actor: Record<string, unknown>,
-  provider: ImageProvider,
+  providers: ImageProvider[],
   opts: CliOptions
 ): Promise<ProcessResult> {
   const actorId = String(actor.id ?? "unknown")
@@ -162,14 +162,15 @@ async function processActor(
 
   console.log(`Generating image for ${actorId}...`)
 
-  // Generate image bytes
-  const bytes = await provider.generate(prompt)
-  if (!bytes) {
-    return { status: "failed", error: "Provider returned no image data" }
+  // Generate through the provider chain: bounded retries per provider,
+  // explicit fallback to the next configured provider on exhaustion.
+  const generated = await generateWithFallback(prompt, providers)
+  if (!generated) {
+    return { status: "failed", error: "All configured providers failed" }
   }
 
   // Upload to Supabase Storage
-  const storageResult = await uploadToStorage(actorId, bytes)
+  const storageResult = await uploadToStorage(actorId, generated.bytes)
   if (!storageResult) {
     return { status: "failed", error: "Storage upload failed" }
   }
@@ -182,7 +183,7 @@ async function processActor(
       image_url: storageResult.url,
       image_prompt: prompt,
       image_storage_path: storageResult.path,
-      image_provider: provider.name,
+      image_provider: generated.provider,
       image_generated_at: new Date().toISOString(),
       media_last_updated: new Date().toISOString(),
     })
@@ -277,18 +278,18 @@ async function main(): Promise<void> {
   }
 
   // Select provider
-  let provider: ImageProvider
+  let providers: ImageProvider[]
   try {
     if (opts.provider) {
       const named = await getProviderByName(opts.provider)
       if (!named) {
         throw new Error(`Provider '${opts.provider}' not available or API key not set`)
       }
-      provider = named
+      providers = [named]
     } else {
-      provider = await selectProvider()
+      providers = await selectProviderChain()
     }
-    console.log(`Using provider: ${provider.name}`)
+    console.log(`Provider chain: ${providers.map((p) => p.name).join(" -> ")}`)
   } catch (error) {
     console.error((error as Error).message)
     console.log("\nAvailable providers (set API key in environment):")
@@ -310,7 +311,7 @@ async function main(): Promise<void> {
   }
 
   for (const actor of actors) {
-    const result = await processActor(actor, provider, opts)
+    const result = await processActor(actor, providers, opts)
     results[result.status]++
     if (result.error) {
       console.warn(`  ✗ ${actor.id}: ${result.error}`)
