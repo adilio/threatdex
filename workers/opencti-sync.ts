@@ -211,7 +211,7 @@ async function* iterIntrusionSets(): AsyncGenerator<OpenCtiIntrusionSet> {
   let cursor: string | null = null
 
   for (;;) {
-    const response = await fetch(url, {
+    const response: Response = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${OPENCTI_API_KEY}`,
@@ -228,7 +228,8 @@ async function* iterIntrusionSets(): AsyncGenerator<OpenCtiIntrusionSet> {
       throw new Error(`OpenCTI GraphQL request failed: HTTP ${response.status}`)
     }
 
-    const payload = await response.json()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const payload: any = await response.json()
     if (payload.errors?.length) {
       throw new Error(`OpenCTI GraphQL errors: ${JSON.stringify(payload.errors)}`)
     }
