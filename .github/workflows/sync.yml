@@ -55,3 +55,14 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+
+      # Curated actors are idempotent upserts; running nightly keeps them from
+      # drifting behind the canonical feeds. workers:image intentionally stays
+      # out of the nightly pipeline — image generation is run manually (see T3
+      # in plan.md) so cost and provider churn stay under human control.
+      - name: Sync curated actors
+        if: inputs.source == 'all' || github.event_name == 'schedule'
+        run: pnpm workers:curated
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

@@ -35,7 +35,26 @@ already carries equivalent work (migrations `003_freshness_split`, `004_image_me
 3. **T2 — Data-quality hardening** (root-cause the recurring OTX pollution).
 4. **T3 — Image-gen reliability consolidation** (optional, lower priority).
 
-## T0 — YAGNI audit & cleanup (do first)
+## ✅ T0 — YAGNI audit & cleanup — DONE
+
+> Audit findings (kept vs removed):
+> - **Removed — legacy Python remnants:** `workers/shared/{__init__,db,dedup,models,rarity}.py`
+>   and `workers/shared/tests/` (superseded by the TS equivalents in dbbe2a5;
+>   the earlier "deleted legacy Python workers" pass missed the shared layer).
+> - **Removed — dead deps:** `html2canvas` (card-download #16 never built),
+>   `@types/cheerio` (cheerio ^1 ships its own types),
+>   `@testing-library/user-event` (never imported). `jsdom` kept — it IS the
+>   vitest environment.
+> - **Removed — dead component:** `app/components/CardSkeleton.tsx` (no importers).
+> - **Pipeline made consistent:** nightly cron now runs `curated` (idempotent
+>   upserts) matching `workers:all`; `workers:image` deliberately stays out of
+>   both — image generation is manual until T3, documented in sync.yml.
+> - **Kept:** `backup.ts` and `diagnose.ts` (genuine operational utilities),
+>   `image-prompts.ts` (imported by image-gen), `cleanup-otx-pollution.ts`
+>   (T2 decides its fate), `workers/image-providers/` (already clean).
+> - Lint + 36 tests green after removal; no behavior change.
+
+## T0 (original spec) — YAGNI audit & cleanup (do first)
 
 Before building new connectors, trace the codebase for speculative, dead, or
 inconsistent machinery and remove it — same discipline QRCheck got. Do the audit,
