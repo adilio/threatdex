@@ -16,10 +16,16 @@ import { upsertActorPreservingMedia } from "./shared/upsert.js"
 import { computeThreatLevel, computeRarity } from "./shared/rarity.js"
 import { deriveSophistication } from "./shared/sophistication.js"
 import {
+  buildKnownActorIndex,
   cleanPulseName,
   extractActorCandidate,
+  extractActorCandidateWithOrigin,
   looksLikeActorName,
+  matchKnownActor,
+  titleCandidateAllowed,
+  type KnownActorRef,
 } from "./shared/otx-filter.js"
+import { supabase } from "./shared/supabase.js"
 import type { ThreatActorData, TTPUsage, Campaign, SourceAttribution } from "./shared/models.js"
 
 // ---------------------------------------------------------------------------
@@ -272,10 +278,37 @@ async function main(): Promise<void> {
   let recordsSynced = 0
 
   try {
+    // Load the known-actor index once: pulses that merely REFERENCE a known
+    // actor attach to it instead of creating a new row (T2 hardening).
+    const { data: knownRows } = await supabase
+      .from("actors")
+      .select("id, canonical_name, aliases")
+    const knownActors: KnownActorRef[] = buildKnownActorIndex(
+      (knownRows ?? []) as Array<{ id: string; canonical_name: string; aliases?: string[] | null }>
+    )
+
     for await (const pulse of iterThreatActorPulses()) {
       try {
+        const candidate = extractActorCandidateWithOrigin(pulse)
+        if (!candidate) continue
+
         const actor = parsePulse(pulse)
         if (!actor) continue
+
+        const resolved =
+          matchKnownActor(candidate.name, knownActors) ??
+          matchKnownActor(String(pulse["name"] ?? ""), knownActors)
+
+        if (resolved) {
+          // Attach to the existing actor: the merge path contributes the
+          // pulse's sources/campaigns without renaming the real record.
+          actor.id = resolved.id
+          actor.canonicalName = resolved.canonicalName
+          actor.aliases = []
+        } else if (candidate.origin === "title" && !titleCandidateAllowed(candidate.name)) {
+          // Unresolved multi-word titles are headlines, not actors: fail closed.
+          continue
+        }
 
         const result = await upsertActorPreservingMedia(actor)
         if (result.error) {

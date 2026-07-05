@@ -122,7 +122,31 @@ product's core value, and the env vars (`MISP_URL`/`MISP_API_KEY`,
 - **Done when:** both workers ingest → normalize → dedup → upsert, are wired into
   `workers:all` + the cron, degrade gracefully without keys, and pass schema tests.
 
-## T2 — Data-quality hardening
+## ✅ T2 — Data-quality hardening — DONE
+
+> Root causes found against live data (607 actors at start):
+> 1. **OTX titles embedding real actor names** ("Nice Try Tonto Team",
+>    "Konni APT CISAC Lure", "Shell Crew Variant StreamEx", "Untangling
+>    Iran's APT42 Operations") passed the shape filter and minted junk rows.
+>    Fixed at the source: the sync now loads a known-actor index
+>    (canonical names + aliases) and resolves pulses against it — matches
+>    ATTACH to the existing actor; unresolved multi-word TITLE candidates
+>    fail closed (only tags, ≤2-word names, or actor-code shapes may create
+>    rows). Implemented in `workers/shared/otx-filter.ts`
+>    (`buildKnownActorIndex`/`matchKnownActor`/`titleCandidateAllowed`).
+> 2. **ETDA placeholder/subgroup cards** ("[Unnamed groups: China]",
+>    "[Vault 7/8]", "_[ Interesting malware ... ]_", "Subgroup: X"): 17 rows.
+>    `normalizeEtdaActorName` now rejects placeholders and strips the
+>    "Subgroup: " prefix so real actors (Scattered Spider, Greenbug,
+>    DEV-0270, TA455, …) land under their own names.
+> Live verification: deleted the 21 polluted rows, re-ran ETDA (463 upserts —
+> zero placeholders back, clean subgroups recreated) and OTX (410 pulses, 122
+> upserts, total count UNCHANGED at 595 — every upsert attached, nothing
+> minted). SANDWORM image/curation intact. 16 new tests pin the real
+> production pollution examples. `cleanup-otx-pollution.ts` stays as the
+> safety net it already is (delegates to the shared filter).
+
+## T2 (original spec) — Data-quality hardening
 
 OTX pollution has recurred repeatedly (multiple cleanup commits, a dedicated
 `workers/cleanup-otx-pollution.ts`, and a `006_dedup_indexes` migration). Stop patching

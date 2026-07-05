@@ -150,6 +150,24 @@ function slugifyActor(name: string): string {
 // Public parsing functions
 // ---------------------------------------------------------------------------
 
+/**
+ * Normalise an ETDA card name for use as an actor identity.
+ *
+ * ETDA's encyclopedia includes placeholder cards ("[Unnamed groups: China]",
+ * "_[ Interesting malware not linked to an actor yet ]_", "[Vault 7/8]") and
+ * subgroup cards prefixed "Subgroup: ". Placeholders return null (skip);
+ * subgroup prefixes are stripped so real actors like Scattered Spider land
+ * under their own name.
+ */
+export function normalizeEtdaActorName(name: string): string | null {
+  let cleaned = name.replace(/\s+/g, " ").trim()
+  cleaned = cleaned.replace(/^subgroup:\s*/i, "")
+  if (!cleaned) return null
+  if (/^[_[]/.test(cleaned)) return null
+  if (/unnamed group/i.test(cleaned)) return null
+  return cleaned
+}
+
 export function parseGroupList(html: string): string[] {
   const $ = cheerio.load(html)
   const groupNames: string[] = []
@@ -162,7 +180,9 @@ export function parseGroupList(html: string): string[] {
     const match = href.match(/showcard\.cgi\?g=([^&"]+)/)
     if (match) {
       const name = decodeURIComponent(match[1].replace(/\+/g, " ")).trim()
-      if (name && !groupNames.includes(name)) {
+      // Skip placeholder cards outright; keep "Subgroup: X" links (the card
+      // fetch needs the raw name — parseActorPage strips the prefix).
+      if (name && normalizeEtdaActorName(name) !== null && !groupNames.includes(name)) {
         groupNames.push(name)
       }
     }
@@ -212,6 +232,13 @@ export function parseActorPage(
     console.warn(`Could not determine canonical name for group ${groupName}`)
     return null
   }
+
+  const normalizedName = normalizeEtdaActorName(canonicalName)
+  if (!normalizedName) {
+    console.warn(`Skipping ETDA placeholder card: ${canonicalName}`)
+    return null
+  }
+  canonicalName = normalizedName
 
   // Get full text for field inference
   const fullText = $.root().text().replace(/\s+/g, " ").trim()

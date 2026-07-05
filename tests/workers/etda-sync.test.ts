@@ -56,3 +56,63 @@ describe("ETDA sync parsing", () => {
     expect(parseActorPage(aggregateHtml, "listgroups")).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// T2 hardening: ETDA placeholder rejection + subgroup prefix stripping.
+// The names below are real placeholder rows observed in production.
+// ---------------------------------------------------------------------------
+
+import { normalizeEtdaActorName } from "../../workers/etda-sync"
+
+describe("normalizeEtdaActorName", () => {
+  it("strips the Subgroup: prefix from real subgroup actors", () => {
+    expect(normalizeEtdaActorName("Subgroup: Scattered Spider")).toBe("Scattered Spider")
+    expect(normalizeEtdaActorName("Subgroup: DEV-0270")).toBe("DEV-0270")
+    expect(normalizeEtdaActorName("Subgroup: Greenbug")).toBe("Greenbug")
+  })
+
+  it("rejects placeholder cards outright", () => {
+    expect(normalizeEtdaActorName("[Unnamed groups: China]")).toBeNull()
+    expect(normalizeEtdaActorName("[Vault 7/8]")).toBeNull()
+    expect(normalizeEtdaActorName("_[ Interesting malware not linked to an actor yet ]_")).toBeNull()
+    expect(normalizeEtdaActorName("Subgroup: [Unnamed group USA]")).toBeNull()
+  })
+
+  it("passes ordinary names through unchanged", () => {
+    expect(normalizeEtdaActorName("Aggah")).toBe("Aggah")
+    expect(normalizeEtdaActorName("Lazarus Group")).toBe("Lazarus Group")
+  })
+})
+
+describe("subgroup card parsing", () => {
+  const subgroupHtml = `
+<!DOCTYPE html>
+<html>
+  <head><title>Subgroup: Greenbug - Threat Group Cards: A Threat Actor Encyclopedia</title></head>
+  <body>
+    <h1>Threat Group Cards: A Threat Actor Encyclopedia</h1>
+    <h3>APT group: Subgroup: Greenbug</h3>
+    <table>
+      <tr><td class="tshaded">Names</td><td>Greenbug <i>(Symantec)</i></td></tr>
+      <tr><td class="tshaded">Country</td><td>Iran</td></tr>
+      <tr><td class="tshaded">Motivation</td><td>Information theft and espionage</td></tr>
+      <tr><td class="tshaded">Description</td><td>Greenbug was discovered by Symantec in January 2017.</td></tr>
+    </table>
+  </body>
+</html>
+`
+
+  it("lands subgroup cards under their real actor name", () => {
+    const actor = parseActorPage(subgroupHtml, "Subgroup: Greenbug")
+    expect(actor?.canonicalName).toBe("Greenbug")
+    expect(actor?.id).toBe("greenbug")
+  })
+
+  it("rejects unnamed placeholder subgroup cards", () => {
+    const placeholderHtml = `
+      <title>Subgroup: [Unnamed group USA] - Threat Group Cards: A Threat Actor Encyclopedia</title>
+      <h3>APT group: Subgroup: [Unnamed group USA]</h3>
+    `
+    expect(parseActorPage(placeholderHtml, "Subgroup: [Unnamed group USA]")).toBeNull()
+  })
+})
