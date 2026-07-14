@@ -201,7 +201,7 @@ async function processActor(
 // Actor fetching
 // ----------------------------------------------------------------------------
 
-async function fetchActors(opts: CliOptions): Promise<Record<string, unknown>[]> {
+export async function fetchActors(opts: CliOptions): Promise<Record<string, unknown>[]> {
   const supabase = getSupabase()
 
   // Single actor mode
@@ -223,8 +223,11 @@ async function fetchActors(opts: CliOptions): Promise<Record<string, unknown>[]>
     .from("actors")
     .select("*")
 
-  // Only fetch actors without images
-  query = query.is("image_url", null)
+  // Only fetch actors without images — unless --force, which must be able to
+  // regenerate existing ones (shouldSkip honors --force the same way).
+  if (!opts.force) {
+    query = query.is("image_url", null)
+  }
 
   // Fetch a wide pool, then rank locally so image generation prioritizes
   // the same high-interest actors as the homepage.

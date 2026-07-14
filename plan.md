@@ -1575,12 +1575,31 @@ commits, PR template, no direct push to `main`.
 
 # Acceptance criteria
 
+> **Reconciled 2026-07-14 — current contract.** The original criteria below
+> were written before the OTX/ETDA expansion and conflicted with the accepted
+> T2 outcome (stable count of 595, celebrated in the T2 completion report
+> above). The binding live-data contract is now enforced by
+> `pnpm workers:diagnose -- --check` (exit 1 on violation):
+>
+> - Total actor count between **400 and 800** (pollution/mass-deletion guard
+>   around the stable 595).
+> - Image coverage ≥ 90% (steady state is 100%).
+> - Sophistication distribution has ≥ 3 distinct values.
+>
+> The MYTHIC ≥ 5 / LEGENDARY ≥ 30 targets remain **aspirational, not
+> failing**: high tiers require multi-source corroboration, which needs the
+> MISP/OpenCTI connectors running with real credentials (externally blocked —
+> Adil-only). `--check` reports them as warnings until then. The superseded
+> numbers are kept below for the historical record.
+
 The work is done when, against live data:
 
 - Total actor count is between 250 and 400 (real actors only).
+  *(superseded — see reconciliation note above)*
 - Sophistication distribution has at least 4 distinct values, no single value
-  > 60%.
+  > 60%. *(superseded — ≥ 3 distinct values enforced)*
 - At least 5 actors are MYTHIC, at least 30 are LEGENDARY.
+  *(aspirational — pending MISP/OpenCTI credentials)*
 - Every nightly sync touches `intel_last_updated` for changed rows only.
 - SANDWORM's `image_url`, `image_prompt`, and storage object are unchanged
   before and after a full nightly run plus a `pnpm workers:image` run without

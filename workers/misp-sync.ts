@@ -16,18 +16,32 @@ import { logSyncStart, logSyncComplete, logSyncError } from "./shared/supabase.j
 import { upsertActorPreservingMedia } from "./shared/upsert.js"
 import { computeThreatLevel, computeRarity } from "./shared/rarity.js"
 import { deriveSophistication } from "./shared/sophistication.js"
+import { withRetry, errorMessage } from "./shared/retry.js"
 import type { ThreatActorData, SourceAttribution } from "./shared/models.js"
 
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
-const MISP_URL = process.env.MISP_URL
-const MISP_API_KEY = process.env.MISP_API_KEY
+// Read lazily so tests (and callers) can set the environment before use.
+function mispUrl(): string | undefined {
+  return process.env.MISP_URL
+}
+
+function mispApiKey(): string | undefined {
+  return process.env.MISP_API_KEY
+}
 
 export function isConfigured(): boolean {
-  return Boolean(MISP_URL && MISP_API_KEY)
+  return Boolean(mispUrl() && mispApiKey())
 }
+
+/** Per-request timeout — a slow MISP instance must not hang the sync. */
+const REQUEST_TIMEOUT_MS = 60_000
+/** Page size for restSearch; large instances are fetched incrementally. */
+const PAGE_SIZE = 500
+/** Hard cap on pages (PAGE_SIZE * MAX_PAGES clusters) as a runaway guard. */
+const MAX_PAGES = 40
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -120,12 +134,13 @@ export function parseCluster(cluster: MispCluster): ThreatActorData | null {
     isStateSponsored,
   })
 
+  const baseUrl = mispUrl()
   const sources: SourceAttribution[] = [
     {
       source: "misp",
       sourceId: cluster["uuid"] ? String(cluster["uuid"]) : undefined,
       fetchedAt: nowIso(),
-      url: MISP_URL ? `${MISP_URL.replace(/\/$/, "")}/galaxy_clusters/view/${cluster["uuid"] ?? ""}` : undefined,
+      url: baseUrl ? `${baseUrl.replace(/\/$/, "")}/galaxy_clusters/view/${cluster["uuid"] ?? ""}` : undefined,
     },
   ]
 
@@ -167,44 +182,73 @@ export function parseCluster(cluster: MispCluster): ThreatActorData | null {
 // Fetch
 // ---------------------------------------------------------------------------
 
-async function fetchThreatActorClusters(): Promise<MispCluster[]> {
-  const url = `${MISP_URL!.replace(/\/$/, "")}/galaxy_clusters/restSearch`
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: MISP_API_KEY!,
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ returnFormat: "json", galaxy_type: "threat-actor" }),
+/** One bounded restSearch page: timeout per attempt, transient errors retried. */
+async function fetchClusterPage(page: number): Promise<MispCluster[]> {
+  const url = `${mispUrl()!.replace(/\/$/, "")}/galaxy_clusters/restSearch`
+
+  return withRetry(async () => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: mispApiKey()!,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          returnFormat: "json",
+          galaxy_type: "threat-actor",
+          page,
+          limit: PAGE_SIZE,
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`MISP restSearch failed: HTTP ${response.status}`)
+      }
+
+      const payload = await response.json()
+      const rows: MispCluster[] = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.response)
+          ? payload.response
+          : []
+
+      return rows
+        .map((row) => (row["GalaxyCluster"] ?? row) as MispCluster)
+        .filter((c) => c && typeof c === "object")
+    } finally {
+      clearTimeout(timeout)
+    }
+  }, {
+    onRetry: ({ attempt, delayMs, error }) =>
+      console.warn(`MISP restSearch page ${page} failed (${errorMessage(error)}), retrying in ${delayMs}ms (attempt ${attempt})`),
   })
+}
 
-  if (!response.ok) {
-    throw new Error(`MISP restSearch failed: HTTP ${response.status}`)
+export async function fetchThreatActorClusters(): Promise<MispCluster[]> {
+  const clusters: MispCluster[] = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch = await fetchClusterPage(page)
+    clusters.push(...batch)
+    // A short page means the instance has no more results.
+    if (batch.length < PAGE_SIZE) break
+    if (page === MAX_PAGES) {
+      console.warn(`MISP returned ${MAX_PAGES} full pages — stopping at the page cap`)
+    }
   }
-
-  const payload = await response.json()
-  const rows: MispCluster[] = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.response)
-      ? payload.response
-      : []
-
-  return rows
-    .map((row) => (row["GalaxyCluster"] ?? row) as MispCluster)
-    .filter((c) => c && typeof c === "object")
+  return clusters
 }
 
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
 
-async function main(): Promise<void> {
-  if (!isConfigured()) {
-    console.log("MISP_URL / MISP_API_KEY not set — skipping MISP sync")
-    return
-  }
-
+/** Full fetch → normalise → dedup/upsert pass. Returns the upserted count. */
+export async function runSync(): Promise<number> {
   const logId = await logSyncStart("misp")
   let recordsSynced = 0
 
@@ -230,10 +274,19 @@ async function main(): Promise<void> {
 
     await logSyncComplete(logId, recordsSynced)
     console.log(`MISP sync complete — ${recordsSynced} actors upserted`)
+    return recordsSynced
   } catch (e) {
     await logSyncError(logId, String(e))
     throw e
   }
+}
+
+async function main(): Promise<void> {
+  if (!isConfigured()) {
+    console.log("MISP_URL / MISP_API_KEY not set — skipping MISP sync")
+    return
+  }
+  await runSync()
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

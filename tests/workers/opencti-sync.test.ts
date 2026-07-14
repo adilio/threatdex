@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import {
   isConfigured,
   mapMotivations,
   mapSophistication,
   parseIntrusionSet,
+  runSync,
 } from "../../workers/opencti-sync"
 import { ThreatActorSchema } from "../../app/schema"
 
@@ -86,5 +87,85 @@ describe("OpenCTI sync", () => {
     })
     expect(actor?.firstSeen).toBe("2020")
     expect(actor?.lastSeen).toBe("2026")
+  })
+})
+
+const { mockUpsert, mockLogStart, mockLogComplete, mockLogError } = vi.hoisted(() => ({
+  mockUpsert: vi.fn(async () => ({ error: null })),
+  mockLogStart: vi.fn(async () => 7),
+  mockLogComplete: vi.fn(async () => undefined),
+  mockLogError: vi.fn(async () => undefined),
+}))
+
+vi.mock("../../workers/shared/upsert", () => ({
+  upsertActorPreservingMedia: mockUpsert,
+}))
+
+vi.mock("../../workers/shared/supabase", () => ({
+  logSyncStart: mockLogStart,
+  logSyncComplete: mockLogComplete,
+  logSyncError: mockLogError,
+}))
+
+function graphqlPage(nodes: unknown[], hasNextPage: boolean, endCursor: string | null): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      data: {
+        intrusionSets: {
+          edges: nodes.map((node) => ({ node })),
+          pageInfo: { hasNextPage, endCursor },
+        },
+      },
+    }),
+  } as unknown as Response
+}
+
+describe("OpenCTI fetch → normalise → upsert (mocked upstream)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.OPENCTI_URL = "https://opencti.example"
+    process.env.OPENCTI_API_KEY = "test-key"
+  })
+
+  afterEach(() => {
+    delete process.env.OPENCTI_URL
+    delete process.env.OPENCTI_API_KEY
+    vi.unstubAllGlobals()
+  })
+
+  it("pages the GraphQL cursor to the end and upserts each intrusion set", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const { variables } = JSON.parse(String(init.body))
+      return variables.after === null
+        ? graphqlPage([lazarusNode], true, "cursor-1")
+        : graphqlPage([{ ...lazarusNode, id: "x2", name: "Kimsuky" }], false, null)
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const synced = await runSync()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(synced).toBe(2)
+    expect(mockUpsert).toHaveBeenCalledTimes(2)
+    const ids = mockUpsert.mock.calls.map((c) => ((c as unknown[])[0] as { id: string }).id)
+    expect(ids).toEqual(["lazarus-group", "kimsuky"])
+    // Requests are bounded by an abort signal
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
+    expect(mockLogComplete).toHaveBeenCalledWith(7, 2)
+  })
+
+  it("surfaces GraphQL errors as a failed sync", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        ({ ok: true, status: 200, json: async () => ({ errors: [{ message: "denied" }] }) }) as unknown as Response,
+      ),
+    )
+
+    await expect(runSync()).rejects.toThrow(/GraphQL errors/)
+    expect(mockLogError).toHaveBeenCalled()
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 })

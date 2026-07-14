@@ -86,3 +86,13 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+
+      # Live-data acceptance gate (PLAN.md "current contract"): fails the run
+      # if the actor count leaves the 400-800 band, image coverage drops below
+      # 90%, or sophistication collapses — the pollution/regression alarms.
+      - name: Check acceptance thresholds
+        if: inputs.source == 'all' || github.event_name == 'schedule'
+        run: pnpm workers:diagnose -- --check
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

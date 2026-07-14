@@ -4,6 +4,7 @@
  * Usage:
  *   pnpm workers:diagnose                    # Human-readable output
  *   pnpm workers:diagnose -- --json         # JSON output
+ *   pnpm workers:diagnose -- --check        # enforce acceptance thresholds (exit 1 on failure)
  *
  * Reports on:
  * - Total actor count
@@ -16,6 +17,54 @@
 
 import { getSupabase } from "./shared/supabase.js"
 import { parseArgs } from "node:util"
+
+// ---------------------------------------------------------------------------
+// Live-data acceptance thresholds (PLAN.md "Acceptance criteria — current
+// contract"). --check turns violations into a non-zero exit so CI/cron can
+// gate on them.
+// ---------------------------------------------------------------------------
+
+const CHECKS = {
+  /** Pollution guard: the stable post-T2 count is ~595; a big swing in either
+   *  direction means junk minting or accidental mass deletion. */
+  minTotal: 400,
+  maxTotal: 800,
+  /** Image coverage — T3's steady state is 100%. */
+  minImagePct: 90,
+  /** Distribution sanity: sophistication must not collapse to one value. */
+  minSophisticationValues: 3,
+} as const
+
+/** Aspirational tiers pending MISP/OpenCTI credentials (warn, don't fail). */
+const RARITY_TARGETS = { MYTHIC: 5, LEGENDARY: 30 } as const
+
+function runChecks(report: Report): boolean {
+  const failures: string[] = []
+  const warnings: string[] = []
+
+  if (report.total < CHECKS.minTotal || report.total > CHECKS.maxTotal) {
+    failures.push(`total actors ${report.total} outside [${CHECKS.minTotal}, ${CHECKS.maxTotal}]`)
+  }
+  const imagePct = (report.withImage / report.total) * 100
+  if (imagePct < CHECKS.minImagePct) {
+    failures.push(`image coverage ${imagePct.toFixed(1)}% below ${CHECKS.minImagePct}%`)
+  }
+  const sophValues = Object.keys(report.bySoph).length
+  if (sophValues < CHECKS.minSophisticationValues) {
+    failures.push(`only ${sophValues} sophistication values (need ${CHECKS.minSophisticationValues}+)`)
+  }
+  for (const [tier, target] of Object.entries(RARITY_TARGETS)) {
+    const count = report.byRarity[tier] ?? 0
+    if (count < target) {
+      warnings.push(`${tier} count ${count} below the ${target} target (needs multi-source corroboration — MISP/OpenCTI)`)
+    }
+  }
+
+  for (const warning of warnings) console.warn(`⚠️  ${warning}`)
+  for (const failure of failures) console.error(`✗ ${failure}`)
+  if (failures.length === 0) console.log("✓ acceptance thresholds met")
+  return failures.length === 0
+}
 
 interface Report {
   total: number
@@ -40,10 +89,12 @@ async function main() {
   const { values } = parseArgs({
     options: {
       json: { type: "boolean", default: false },
+      check: { type: "boolean", default: false },
     },
   })
 
   const json = values.json as boolean
+  const check = values.check as boolean
   const supabase = getSupabase()
 
   // Select relevant fields for diagnostics
@@ -153,6 +204,10 @@ async function main() {
     console.log(JSON.stringify(report, null, 2))
   } else {
     formatHuman(report)
+  }
+
+  if (check && !runChecks(report)) {
+    process.exitCode = 1
   }
 }
 

@@ -15,19 +15,30 @@ import { logSyncStart, logSyncComplete, logSyncError } from "./shared/supabase.j
 import { upsertActorPreservingMedia } from "./shared/upsert.js"
 import { computeThreatLevel, computeRarity } from "./shared/rarity.js"
 import { deriveSophistication } from "./shared/sophistication.js"
+import { withRetry, errorMessage } from "./shared/retry.js"
 import type { ThreatActorData, SourceAttribution } from "./shared/models.js"
 
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
-const OPENCTI_URL = process.env.OPENCTI_URL
-const OPENCTI_API_KEY = process.env.OPENCTI_API_KEY
+// Read lazily so tests (and callers) can set the environment before use.
+function openCtiUrl(): string | undefined {
+  return process.env.OPENCTI_URL
+}
+
+function openCtiApiKey(): string | undefined {
+  return process.env.OPENCTI_API_KEY
+}
 
 const PAGE_SIZE = 100
+/** Per-request timeout — a slow OpenCTI instance must not hang the sync. */
+const REQUEST_TIMEOUT_MS = 60_000
+/** Hard cap on pages (PAGE_SIZE * MAX_PAGES intrusion sets) as a runaway guard. */
+const MAX_PAGES = 200
 
 export function isConfigured(): boolean {
-  return Boolean(OPENCTI_URL && OPENCTI_API_KEY)
+  return Boolean(openCtiUrl() && openCtiApiKey())
 }
 
 // ---------------------------------------------------------------------------
@@ -126,14 +137,15 @@ export function parseIntrusionSet(node: OpenCtiIntrusionSet): ThreatActorData | 
       isStateSponsored,
     })
 
+  const baseUrl = openCtiUrl()
   const sources: SourceAttribution[] = [
     {
       source: "opencti",
       sourceId: node["standard_id"] ? String(node["standard_id"]) : undefined,
       fetchedAt: nowIso(),
       url:
-        OPENCTI_URL && node["id"]
-          ? `${OPENCTI_URL.replace(/\/$/, "")}/dashboard/threats/intrusion_sets/${node["id"]}`
+        baseUrl && node["id"]
+          ? `${baseUrl.replace(/\/$/, "")}/dashboard/threats/intrusion_sets/${node["id"]}`
           : undefined,
     },
   ]
@@ -206,33 +218,53 @@ const INTRUSION_SETS_QUERY = `
   }
 `
 
+/** One bounded GraphQL page: timeout per attempt, transient errors retried. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchIntrusionSetPage(cursor: string | null): Promise<any> {
+  const url = `${openCtiUrl()!.replace(/\/$/, "")}/graphql`
+
+  return withRetry(async () => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    try {
+      const response: Response = await fetch(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${openCtiApiKey()}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          query: INTRUSION_SETS_QUERY,
+          variables: { first: PAGE_SIZE, after: cursor },
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`OpenCTI GraphQL request failed: HTTP ${response.status}`)
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const payload: any = await response.json()
+      if (payload.errors?.length) {
+        throw new Error(`OpenCTI GraphQL errors: ${JSON.stringify(payload.errors)}`)
+      }
+      return payload
+    } finally {
+      clearTimeout(timeout)
+    }
+  }, {
+    onRetry: ({ attempt, delayMs, error }) =>
+      console.warn(`OpenCTI GraphQL page failed (${errorMessage(error)}), retrying in ${delayMs}ms (attempt ${attempt})`),
+  })
+}
+
 async function* iterIntrusionSets(): AsyncGenerator<OpenCtiIntrusionSet> {
-  const url = `${OPENCTI_URL!.replace(/\/$/, "")}/graphql`
   let cursor: string | null = null
 
-  for (;;) {
-    const response: Response = await fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${OPENCTI_API_KEY}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        query: INTRUSION_SETS_QUERY,
-        variables: { first: PAGE_SIZE, after: cursor },
-      }),
-    })
-
-    if (!response.ok) {
-      throw new Error(`OpenCTI GraphQL request failed: HTTP ${response.status}`)
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const payload: any = await response.json()
-    if (payload.errors?.length) {
-      throw new Error(`OpenCTI GraphQL errors: ${JSON.stringify(payload.errors)}`)
-    }
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const payload = await fetchIntrusionSetPage(cursor)
 
     const connection = payload?.data?.intrusionSets
     const edges: Array<{ node: OpenCtiIntrusionSet }> = connection?.edges ?? []
@@ -241,22 +273,19 @@ async function* iterIntrusionSets(): AsyncGenerator<OpenCtiIntrusionSet> {
       if (edge?.node) yield edge.node
     }
 
-    if (!connection?.pageInfo?.hasNextPage) break
+    if (!connection?.pageInfo?.hasNextPage) return
     cursor = connection.pageInfo.endCursor
-    if (!cursor) break
+    if (!cursor) return
   }
+  console.warn(`OpenCTI returned ${MAX_PAGES} pages — stopping at the page cap`)
 }
 
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
 
-async function main(): Promise<void> {
-  if (!isConfigured()) {
-    console.log("OPENCTI_URL / OPENCTI_API_KEY not set — skipping OpenCTI sync")
-    return
-  }
-
+/** Full fetch → normalise → dedup/upsert pass. Returns the upserted count. */
+export async function runSync(): Promise<number> {
   const logId = await logSyncStart("opencti")
   let recordsSynced = 0
 
@@ -279,10 +308,19 @@ async function main(): Promise<void> {
 
     await logSyncComplete(logId, recordsSynced)
     console.log(`OpenCTI sync complete — ${recordsSynced} actors upserted`)
+    return recordsSynced
   } catch (e) {
     await logSyncError(logId, String(e))
     throw e
   }
+}
+
+async function main(): Promise<void> {
+  if (!isConfigured()) {
+    console.log("OPENCTI_URL / OPENCTI_API_KEY not set — skipping OpenCTI sync")
+    return
+  }
+  await runSync()
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -42,3 +42,34 @@ jobs:
           SUPABASE_URL: https://placeholder.supabase.co
           SUPABASE_ANON_KEY: placeholder
           SUPABASE_SERVICE_KEY: placeholder
+
+  e2e:
+    name: Playwright smoke
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        if: env.SUPABASE_URL != ''
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        if: env.SUPABASE_URL != ''
+        run: pnpm exec playwright install --with-deps chromium
+
+      # The dev server needs a reachable Supabase; skip cleanly when the
+      # repo secrets are not configured (e.g. forks).
+      - name: Run e2e smoke tests
+        if: env.SUPABASE_URL != ''
+        run: pnpm test:e2e
