@@ -20,14 +20,14 @@ export async function loader({ params }: LoaderFunctionArgs) {
   return mapToActor(data as Record<string, unknown>)
 }
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => {
-  if (!data) return [{ title: "Actor Not Found — ThreatDex" }]
+export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
+  if (!loaderData) return [{ title: "Actor Not Found — ThreatDex" }]
   return [
-    { title: `${data.canonicalName} — ThreatDex` },
-    { name: "description", content: data.tagline ?? data.description.slice(0, 160) },
-    { property: "og:title", content: `${data.canonicalName} — ThreatDex` },
-    { property: "og:description", content: data.description.slice(0, 200) },
-    ...(data.imageUrl ? [{ property: "og:image", content: data.imageUrl }] : []),
+    { title: `${loaderData.canonicalName} — ThreatDex` },
+    { name: "description", content: loaderData.tagline ?? loaderData.description.slice(0, 160) },
+    { property: "og:title", content: `${loaderData.canonicalName} — ThreatDex` },
+    { property: "og:description", content: loaderData.description.slice(0, 200) },
+    ...(loaderData.imageUrl ? [{ property: "og:image", content: loaderData.imageUrl }] : []),
   ]
 }
 
