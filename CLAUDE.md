@@ -21,7 +21,7 @@ campaigns, tools, and references.
 
 ```
 threatdex/
-├── app/                      # React Router v7 application
+├── app/                      # React Router v8 application
 │   ├── components/           # Card UI components
 │   ├── lib/
 │   │   ├── supabase.client.ts  # Browser Supabase client
@@ -72,7 +72,7 @@ threatdex/
 
 | Layer           | Technology                                                      |
 |-----------------|-----------------------------------------------------------------|
-| Frontend        | React Router v7 (Vite SSR), TypeScript, Tailwind CSS v4        |
+| Frontend        | React Router v8 (Vite SSR), TypeScript, Tailwind CSS v4        |
 | Database        | PostgreSQL 15 via Supabase (managed, auto-REST)                 |
 | Data access     | Supabase JS SDK (`@supabase/supabase-js`) in React Router loaders |
 | Workers         | TypeScript scripts executed via `tsx` in GitHub Actions         |

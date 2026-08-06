@@ -9,7 +9,7 @@
                           └────────────────────┬────────────────────────────┘
                                                │ HTTPS
                           ┌────────────────────▼────────────────────────────┐
-                          │         React Router v7 (Netlify Edge SSR)       │
+                          │         React Router v8 (Netlify Edge SSR)       │
                           │               port 5173 (dev)                    │
                           │                                                  │
                           │  • Server-side loaders fetch data from Supabase  │
@@ -51,9 +51,9 @@
 
 ## Component Descriptions
 
-### app/ — React Router v7 Frontend
+### app/ — React Router v8 Frontend
 
-The web application is a React Router v7 project using Vite SSR, deployed on
+The web application is a React Router v8 project using Vite SSR, deployed on
 Netlify as an edge function. It renders threat actor data as interactive "trading
 cards" with a flippable front/back layout.
 

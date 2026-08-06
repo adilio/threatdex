@@ -96,7 +96,7 @@ pnpm workers:all
 
 ```
 threatdex/
-├── app/               # React Router v7 application
+├── app/               # React Router v8 application
 │   ├── components/    # Card UI components (CardFront, CardBack, etc.)
 │   ├── routes/        # Page routes (_index.tsx, actors.$id.tsx)
 │   ├── lib/           # Supabase client helpers
