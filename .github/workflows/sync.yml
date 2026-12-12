@@ -1,8 +1,6 @@
 name: Nightly Data Sync
 
 on:
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       source:
