@@ -45,6 +45,9 @@ jobs:
 
   e2e:
     name: Playwright smoke
+    # Paused while the Supabase project is down. To turn it back on, set the
+    # repo variable RUN_E2E_SMOKE to "true" (Settings > Secrets and variables > Actions > Variables).
+    if: vars.RUN_E2E_SMOKE == 'true'
     runs-on: ubuntu-latest
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
